@@ -1,0 +1,429 @@
+/* StoryForge — text ➜ story ➜ voice (client-only demo)
+   Notes:
+   - Uses Web Speech API (speechSynthesis). Voices vary by browser/OS.
+   - “Unique voice” = base voice + pitch/rate/volume + style/pause presets.
+   - Saved stories are stored in localStorage.
+*/
+
+const $ = sel => document.querySelector(sel);
+const $$ = sel => [...document.querySelectorAll(sel)];
+const state = {
+  voices: [],
+  speaking: false,
+  currentChunks: [],
+  cancelRequested: false
+};
+
+const els = {
+  rawInput: $("#rawInput"),
+  autoTitle: $("#autoTitle"),
+  lightEdit: $("#lightEdit"),
+  storyfyBtn: $("#storyfyBtn"),
+  storyTitle: $("#storyTitle"),
+  storyOutput: $("#storyOutput"),
+  voiceSelect: $("#voiceSelect"),
+  rate: $("#rate"),
+  pitch: $("#pitch"),
+  volume: $("#volume"),
+  rateVal: $("#rateVal"),
+  pitchVal: $("#pitchVal"),
+  volumeVal: $("#volumeVal"),
+  stylePreset: $("#stylePreset"),
+  pausePreset: $("#pausePreset"),
+  playBtn: $("#playBtn"),
+  pauseBtn: $("#pauseBtn"),
+  resumeBtn: $("#resumeBtn"),
+  stopBtn: $("#stopBtn"),
+  previewLineBtn: $("#previewLineBtn"),
+  newStoryBtn: $("#newStoryBtn"),
+  saveStoryBtn: $("#saveStoryBtn"),
+  loadStoryBtn: $("#loadStoryBtn"),
+  shareBtn: $("#shareBtn"),
+  loadDialog: $("#loadDialog"),
+  savedList: $("#savedList"),
+  doLoadBtn: $("#doLoadBtn"),
+  doDeleteBtn: $("#doDeleteBtn")
+};
+
+document.addEventListener("DOMContentLoaded", () => {
+  $("#year").textContent = new Date().getFullYear();
+  hydrateFromShareURL();
+  initVoices();
+  hookUI();
+});
+
+function hookUI(){
+  els.storyfyBtn.addEventListener("click", onStoryfy);
+  els.rate.addEventListener("input", () => { els.rateVal.textContent = (+els.rate.value).toFixed(2); });
+  els.pitch.addEventListener("input", () => { els.pitchVal.textContent = (+els.pitch.value).toFixed(2); });
+  els.volume.addEventListener("input", () => { els.volumeVal.textContent = (+els.volume.value).toFixed(2); });
+
+  els.playBtn.addEventListener("click", speakStory);
+  els.pauseBtn.addEventListener("click", () => speechSynthesis.pause());
+  els.resumeBtn.addEventListener("click", () => speechSynthesis.resume());
+  els.stopBtn.addEventListener("click", stopSpeaking);
+  els.previewLineBtn.addEventListener("click", previewSelectedSentence);
+
+  els.newStoryBtn.addEventListener("click", newStory);
+  els.saveStoryBtn.addEventListener("click", saveStory);
+  els.loadStoryBtn.addEventListener("click", openLoadDialog);
+  els.doLoadBtn.addEventListener("click", doLoad);
+  els.doDeleteBtn.addEventListener("click", doDelete);
+  els.shareBtn.addEventListener("click", shareLink);
+}
+
+function initVoices(){
+  function populate(){
+    const list = speechSynthesis.getVoices() || [];
+    state.voices = list.sort((a,b)=> (a.lang||"").localeCompare(b.lang||"") || (a.name||"").localeCompare(b.name||""));
+    const frag = document.createDocumentFragment();
+    state.voices.forEach((v,i)=>{
+      const opt = document.createElement("option");
+      opt.value = i;
+      opt.textContent = `${v.name} — ${v.lang}${v.localService ? "" : " (online)"}`;
+      frag.appendChild(opt);
+    });
+    els.voiceSelect.innerHTML = "";
+    els.voiceSelect.appendChild(frag);
+    els.voiceSelect.disabled = state.voices.length === 0;
+  }
+
+  populate();
+  // Some browsers load voices asynchronously.
+  window.speechSynthesis.addEventListener("voiceschanged", populate);
+}
+
+function onStoryfy(){
+  const raw = (els.rawInput.value || "").trim();
+  if (!raw){
+    toast("Please paste some text first.");
+    return;
+  }
+  const sections = storyfy(raw, {light: els.lightEdit.checked});
+  els.storyTitle.value = els.autoTitle.checked ? sections.title : (els.storyTitle.value || "");
+  els.storyOutput.innerHTML = sections.body;
+  // Put caret at start
+  placeCaretAtStart(els.storyOutput);
+}
+
+function storyfy(input, opts){
+  const text = input.replace(/\s+/g, " ").trim();
+  const sents = splitIntoSentences(text);
+  const title = makeTitleFrom(text);
+  // Build hook/body/wrap with light templating
+  const hook = sents.slice(0,2).join(" ");
+  const body = sents.slice(2, Math.max(6, Math.ceil(sents.length*0.7))).join(" ");
+  const wrap = sents.slice(Math.max(6, Math.ceil(sents.length*0.7))).join(" ");
+
+  const paragraphs = [];
+  if (opts?.light){
+    if (hook) paragraphs.push(`<p><strong>Hook:</strong> ${hook}</p>`);
+    if (body) paragraphs.push(`<p>${embellish(body, "body")}</p>`);
+    if (wrap) paragraphs.push(`<p><em>${embellish(wrap, "wrap")}</em></p>`);
+  } else {
+    paragraphs.push(`<p>${escapeHtml(text)}</p>`);
+  }
+
+  return { title, body: paragraphs.join("\n") };
+}
+
+function splitIntoSentences(text){
+  // Basic sentence splitter
+  const arr = text
+    .replace(/([.!?])\s+(?=[A-Z0-9“"'])/g, "$1|")
+    .split("|")
+    .map(s => s.trim())
+    .filter(Boolean);
+  // Fallback if user entered bullets
+  if (arr.length <= 1 && text.includes("\n")){
+    return text.split("\n").map(s=>s.trim()).filter(Boolean);
+  }
+  return arr;
+}
+
+function makeTitleFrom(text){
+  const cleaned = text.replace(/[^\w\s-]/g,"").trim();
+  const words = cleaned.split(/\s+/).slice(0,7);
+  if (!words.length) return "Untitled Story";
+  const capitalized = words.map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+  return capitalized.join(" ");
+}
+
+function embellish(text, part){
+  // Very light seasoning to avoid being robotic
+  if (part === "body"){
+    return escapeHtml(text).replace(/\b(and|but|so)\b/gi, "$1…");
+  }
+  if (part === "wrap"){
+    const closers = [
+      " In the end, that made all the difference.",
+      " And that’s how it began again.",
+      " Which is why some doors are worth opening twice.",
+      " Sometimes, the smallest shift changes everything."
+    ];
+    return escapeHtml(text) + closers[Math.floor(Math.random()*closers.length)];
+  }
+  return escapeHtml(text);
+}
+
+function escapeHtml(s){
+  return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function placeCaretAtStart(el){
+  const range = document.createRange();
+  const sel = window.getSelection();
+  range.selectNodeContents(el);
+  range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
+/* ======== TTS ======== */
+
+function speakStory(){
+  if (state.speaking){ stopSpeaking(); }
+
+  const title = (els.storyTitle.value || "Untitled").trim();
+  const html = els.storyOutput.innerHTML.trim();
+  if (!html){
+    toast("Generate or type a story first.");
+    return;
+  }
+
+  const text = htmlToPlainText(html);
+  const chunks = chunkForSpeech(text, { pausePreset: els.pausePreset.value, title });
+  state.currentChunks = chunks;
+  state.cancelRequested = false;
+
+  const voice = chosenVoice();
+  const { rate, pitch, volume } = getNumbers();
+  const style = els.stylePreset.value;
+
+  // Speak each chunk sequentially with slight style adjustments
+  (async () => {
+    state.speaking = true;
+    for (let i=0; i<chunks.length; i++){
+      if (state.cancelRequested) break;
+      const u = new SpeechSynthesisUtterance(stylize(chunks[i], style));
+      if (voice) u.voice = voice;
+      const tuned = tuneByStyle(style, {rate, pitch, volume}, i, chunks.length);
+      u.rate = tuned.rate;
+      u.pitch = tuned.pitch;
+      u.volume = tuned.volume;
+      await utter(u);
+    }
+    state.speaking = false;
+  })();
+}
+
+function previewSelectedSentence(){
+  const sel = window.getSelection().toString().trim();
+  const sample = sel || htmlToPlainText(els.storyOutput.innerHTML).split(/[.!?]\s/)[0];
+  if (!sample) return toast("Select a sentence to preview.");
+  const u = new SpeechSynthesisUtterance(stylize(sample, els.stylePreset.value));
+  const voice = chosenVoice();
+  if (voice) u.voice = voice;
+  const { rate, pitch, volume } = getNumbers();
+  const tuned = tuneByStyle(els.stylePreset.value, {rate, pitch, volume}, 0, 1);
+  u.rate = tuned.rate; u.pitch = tuned.pitch; u.volume = tuned.volume;
+  utter(u);
+}
+
+function stopSpeaking(){
+  state.cancelRequested = true;
+  speechSynthesis.cancel();
+  state.speaking = false;
+}
+
+function utter(u){
+  return new Promise(resolve=>{
+    u.onend = resolve;
+    u.onerror = resolve;
+    speechSynthesis.speak(u);
+  });
+}
+
+function chosenVoice(){
+  const idx = +els.voiceSelect.value;
+  if (!Number.isFinite(idx)) return null;
+  return state.voices[idx] || null;
+}
+
+function getNumbers(){
+  return {
+    rate: clamp(+els.rate.value, 0.5, 1.5),
+    pitch: clamp(+els.pitch.value, 0, 2),
+    volume: clamp(+els.volume.value, 0, 1)
+  };
+}
+
+function clamp(n, a, b){ return Math.max(a, Math.min(b, n)); }
+
+function htmlToPlainText(html){
+  const el = document.createElement("div");
+  el.innerHTML = html;
+  return (el.textContent || "").replace(/\s+\n/g, "\n").replace(/\n{3,}/g,"\n\n").trim();
+}
+
+function chunkForSpeech(text, opts){
+  const lines = text.split(/\n+/).map(s=>s.trim()).filter(Boolean);
+  const chunks = [];
+  if (opts.title) chunks.push(`Title: ${opts.title}`);
+  for (const line of lines){
+    // split long lines into sentencey chunks
+    const parts = line.replace(/([.!?])\s+(?=[A-Z0-9“"'])/g, "$1|").split("|").filter(Boolean);
+    for (const p of parts){
+      chunks.push(p.trim());
+      // Insert pauses depending on preset
+      if (opts.pausePreset && opts.pausePreset !== "none"){
+        const pauseToken = {
+          light: "…",
+          medium: "… (pause)",
+          heavy: "… (longer pause)"
+        }[opts.pausePreset] || "";
+        if (pauseToken) chunks.push(pauseToken);
+      }
+    }
+  }
+  return chunks.filter(Boolean);
+}
+
+function stylize(text, style){
+  // Lightweight style “coloring” to hint performance (no SSML here)
+  const rules = {
+    neutral: s => s,
+    warm: s => s.replace(/\b(she|he|they|we|I)\b/gi, "$1").replace(/,/g, ","),
+    noir: s => `(${s.replace(/\./g,"…")})`,
+    epic: s => s.toUpperCase(),
+    kids: s => s.replace(/\./g, "!").replace(/but/gi, "but guess what"),
+    thriller: s => s.replace(/\b(and|then)\b/gi, "$1…")
+  };
+  return (rules[style] || rules.neutral)(text);
+}
+
+function tuneByStyle(style, base, i, total){
+  // Slight variations per chunk so it feels less flat
+  const progress = total > 1 ? i/(total-1) : 0;
+  const wiggle = (v, amt) => clamp(v + (Math.sin(i*1.2)*amt), 0.1, 2);
+
+  const presets = {
+    neutral: { rate: base.rate, pitch: base.pitch, volume: base.volume },
+    warm:    { rate: wiggle(base.rate*0.95, 0.02), pitch: wiggle(base.pitch*0.9 + 0.05, 0.03), volume: base.volume },
+    noir:    { rate: base.rate*0.88, pitch: Math.max(0.7, base.pitch*0.85), volume: base.volume },
+    epic:    { rate: 0.92 - progress*0.07, pitch: Math.max(0.8, base.pitch*0.9 - progress*0.05), volume: Math.min(1, base.volume*1.0) },
+    kids:    { rate: Math.min(1.35, base.rate*1.25), pitch: Math.min(1.6, base.pitch*1.25), volume: base.volume },
+    thriller:{ rate: wiggle(base.rate*0.98, 0.03), pitch: wiggle(base.pitch, 0.02), volume: base.volume }
+  };
+  const p = presets[style] || presets.neutral;
+  return { rate: clamp(p.rate, 0.5, 1.5), pitch: clamp(p.pitch, 0, 2), volume: clamp(p.volume, 0, 1) };
+}
+
+/* ======== Save / Load / Share ======== */
+
+function newStory(){
+  els.rawInput.value = "";
+  els.storyTitle.value = "";
+  els.storyOutput.innerHTML = "";
+}
+
+function saveStory(){
+  const title = (els.storyTitle.value || "Untitled").trim();
+  const body = els.storyOutput.innerHTML.trim();
+  if (!body){ return toast("Nothing to save yet."); }
+  const key = `storyforge:${title}`;
+  localStorage.setItem(key, JSON.stringify({
+    title, body, ts: Date.now(),
+    voiceIndex: +els.voiceSelect.value,
+    rate: +els.rate.value, pitch: +els.pitch.value, volume: +els.volume.value,
+    style: els.stylePreset.value, pause: els.pausePreset.value
+  }));
+  toast(`Saved “${title}”.`);
+}
+
+function openLoadDialog(){
+  const keys = Object.keys(localStorage).filter(k => k.startsWith("storyforge:")).sort();
+  els.savedList.innerHTML = "";
+  if (!keys.length){ toast("No saved stories yet."); return; }
+  for (const k of keys){
+    const { title, ts } = JSON.parse(localStorage.getItem(k) || "{}");
+    const opt = document.createElement("option");
+    const date = ts ? new Date(ts).toLocaleString() : "";
+    opt.value = k;
+    opt.textContent = `${title} — ${date}`;
+    els.savedList.appendChild(opt);
+  }
+  els.loadDialog.showModal();
+}
+
+function doLoad(e){
+  e?.preventDefault?.();
+  const key = els.savedList.value;
+  if (!key) return;
+  const data = JSON.parse(localStorage.getItem(key) || "{}");
+  els.storyTitle.value = data.title || "";
+  els.storyOutput.innerHTML = data.body || "";
+  if (Number.isFinite(data.voiceIndex)) els.voiceSelect.value = data.voiceIndex;
+  if (data.rate) els.rate.value = data.rate, els.rateVal.textContent = (+data.rate).toFixed(2);
+  if (data.pitch) els.pitch.value = data.pitch, els.pitchVal.textContent = (+data.pitch).toFixed(2);
+  if (data.volume) els.volume.value = data.volume, els.volumeVal.textContent = (+data.volume).toFixed(2);
+  if (data.style) els.stylePreset.value = data.style;
+  if (data.pause) els.pausePreset.value = data.pause;
+  els.loadDialog.close();
+  toast("Loaded.");
+}
+
+function doDelete(e){
+  e?.preventDefault?.();
+  const key = els.savedList.value;
+  if (!key) return;
+  localStorage.removeItem(key);
+  els.loadDialog.close();
+  toast("Deleted.");
+}
+
+function shareLink(){
+  const title = encodeURIComponent(els.storyTitle.value || "");
+  const body = encodeURIComponent(els.storyOutput.innerHTML || "");
+  const params = new URLSearchParams({ t: title, b: body });
+  const url = `${location.origin}${location.pathname}?${params.toString()}`;
+  navigator.clipboard.writeText(url).then(()=> toast("Share link copied to clipboard!"));
+}
+
+function hydrateFromShareURL(){
+  const u = new URL(location.href);
+  const t = u.searchParams.get("t");
+  const b = u.searchParams.get("b");
+  if (t || b){
+    if (t) els.storyTitle.value = decodeURIComponent(t);
+    if (b) els.storyOutput.innerHTML = decodeURIComponent(b);
+    history.replaceState({}, "", location.pathname); // clean URL
+  }
+}
+
+/* ======== Tiny UI Helpers ======== */
+
+let toastTimer;
+function toast(msg){
+  clearTimeout(toastTimer);
+  let el = $("#toast");
+  if (!el){
+    el = document.createElement("div");
+    el.id = "toast";
+    el.style.position = "fixed";
+    el.style.left = "50%";
+    el.style.bottom = "24px";
+    el.style.transform = "translateX(-50%)";
+    el.style.background = "rgba(18,22,48,.95)";
+    el.style.color = "white";
+    el.style.padding = "10px 14px";
+    el.style.border = "1px solid #2b315c";
+    el.style.borderRadius = "10px";
+    el.style.boxShadow = "0 10px 30px rgba(0,0,0,.3)";
+    el.style.zIndex = "9999";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.opacity = "1";
+  toastTimer = setTimeout(()=> el.style.opacity="0", 2200);
+}

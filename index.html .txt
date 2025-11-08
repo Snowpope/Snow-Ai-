@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StoryForge — Text ➜ Story ➜ Voice</title>
+  <link rel="stylesheet" href="styles.css" />
+  <meta name="description" content="Turn text into a narrated story with a unique, customizable voice." />
+</head>
+<body>
+  <header class="topbar">
+    <h1>StoryForge</h1>
+    <nav>
+      <button id="newStoryBtn" class="ghost">New</button>
+      <button id="saveStoryBtn" class="ghost">Save</button>
+      <button id="loadStoryBtn" class="ghost">Load</button>
+      <button id="shareBtn" class="ghost">Share</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="panel">
+      <h2>1) Your Text</h2>
+      <textarea id="rawInput" placeholder="Paste any text or bullet points…"></textarea>
+      <div class="row">
+        <label class="checkbox">
+          <input type="checkbox" id="autoTitle" checked />
+          <span>Auto-generate title</span>
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" id="lightEdit" checked />
+          <span>Light ‘storyfication’ (hook ➜ body ➜ wrap)</span>
+        </label>
+      </div>
+      <button id="storyfyBtn" class="primary">Make Story</button>
+    </section>
+
+    <section class="panel">
+      <h2>2) Story Preview</h2>
+      <input id="storyTitle" class="title" placeholder="Story title…" />
+      <div id="storyOutput" class="story" contenteditable="true" spellcheck="true"></div>
+    </section>
+
+    <section class="panel">
+      <h2>3) Voice Designer</h2>
+      <div class="grid">
+        <label>Base voice
+          <select id="voiceSelect" disabled>
+            <option>Loading voices…</option>
+          </select>
+        </label>
+
+        <label>Rate <span id="rateVal">1.00</span>
+          <input id="rate" type="range" min="0.5" max="1.5" value="1" step="0.01" />
+        </label>
+
+        <label>Pitch <span id="pitchVal">1.00</span>
+          <input id="pitch" type="range" min="0" max="2" value="1" step="0.01" />
+        </label>
+
+        <label>Volume <span id="volumeVal">1.00</span>
+          <input id="volume" type="range" min="0" max="1" value="1" step="0.01" />
+        </label>
+
+        <label>Style preset
+          <select id="stylePreset">
+            <option value="neutral">Neutral</option>
+            <option value="warm">Warm storyteller</option>
+            <option value="noir">Noir detective</option>
+            <option value="epic">Epic trailer</option>
+            <option value="kids">Kids bedtime</option>
+            <option value="thriller">Thriller suspense</option>
+          </select>
+        </label>
+
+        <label>Pauses (dramatic)
+          <select id="pausePreset">
+            <option value="none">None</option>
+            <option value="light">Light</option>
+            <option value="medium" selected>Medium</option>
+            <option value="heavy">Heavy</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="tts-controls">
+        <button id="playBtn" class="primary">▶︎ Play</button>
+        <button id="pauseBtn">⏸︎ Pause</button>
+        <button id="resumeBtn">⏵ Resume</button>
+        <button id="stopBtn">■ Stop</button>
+        <button id="previewLineBtn" class="ghost">Preview selected sentence</button>
+      </div>
+
+      <p class="hint">
+        Tip: Try different base voices + presets. Your browser supplies the list of voices; Chrome/Edge usually have the most.
+      </p>
+    </section>
+  </main>
+
+  <dialog id="loadDialog">
+    <form method="dialog">
+      <h3>Load a saved story</h3>
+      <select id="savedList"></select>
+      <div class="dialog-actions">
+        <button value="cancel">Cancel</button>
+        <button id="doLoadBtn" value="default">Load</button>
+        <button id="doDeleteBtn" class="danger" value="delete">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="foot">
+    <small>© <span id="year"></span> StoryForge — local demo. No audio is uploaded.</small>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
